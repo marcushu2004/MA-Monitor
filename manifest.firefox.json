@@ -2,11 +2,28 @@
   "manifest_version": 3,
   "name": "MA-Monitor",
   "version": "1.0.0",
-  "description": "MA-Monitor：在网页上显示可拖拽的悬浮窗，实时监测页面的 JS 堆内存、主线程占用率、FPS、长任务、事件循环延迟、DOM 节点数与资源传输量。",
+  "description": "MA-Monitor：在网页上显示可拖拽的悬浮窗，实时监测 JS 堆内存、主线程占用率、FPS、长任务、事件循环延迟、DOM 节点数、资源传输量以及实时上下行速度。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
   "permissions": [
     "storage"
   ],
   "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "net_hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
     {
       "matches": [
         "<all_urls>"
@@ -24,12 +41,27 @@
     ]
   },
   "action": {
-    "default_title": "MA-Monitor"
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    },
+    "default_title": "MA-Monitor：显示/隐藏悬浮窗"
+  },
+  "commands": {
+    "toggle-hud": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+M",
+        "mac": "Command+Shift+M"
+      },
+      "description": "显示/隐藏性能悬浮窗"
+    }
   },
   "browser_specific_settings": {
     "gecko": {
       "id": "ma-monitor@marcushu2004.github.io",
-      "strict_min_version": "115.0"
+      "strict_min_version": "128.0"
     }
   }
 }

@@ -1,6 +1,19 @@
+---
+AIGC:
+    Label: "1"
+    ContentProducer: 001191440300708461136T1XGW3
+    ProduceID: 0c586e48bf07e53de59570747b8a0353_c6359623eb3b11f1b13a525400de85a5
+    ReservedCode1: MjWwCU7uV0whmT4ArDQizFrHvKZc3laITqYqnuRSBXDgxi9gsKRB8GZ/Tlzl6X41nuLS+3bRwbSE76fLK0ora7fnDYZRp9DVkuYTh2a0NzLlzzbpntVJGrW9/O7Vb93EpfwfsoboBtZp2P1SaD0wNNgYtTwxQbTe+zpTouw+lL65VWypXJcjlf78Wso=
+    ContentPropagator: 001191440300708461136T1XGW3
+    PropagateID: 0c586e48bf07e53de59570747b8a0353_c6359623eb3b11f1b13a525400de85a5
+    ReservedCode2: MjWwCU7uV0whmT4ArDQizFrHvKZc3laITqYqnuRSBXDgxi9gsKRB8GZ/Tlzl6X41nuLS+3bRwbSE76fLK0ora7fnDYZRp9DVkuYTh2a0NzLlzzbpntVJGrW9/O7Vb93EpfwfsoboBtZp2P1SaD0wNNgYtTwxQbTe+zpTouw+lL65VWypXJcjlf78Wso=
+---
+
 # MA-Monitor
 
-**MA-Monitor 是一个浏览器页面性能实时监测悬浮窗扩展**：在任意网页右上角挂一个可拖拽的小面板，每秒刷新一次，把当前页面的 JS 堆内存、主线程占用率、FPS、长任务、事件循环延迟、DOM 节点数、资源传输量直接显示出来，用来快速判断"页面到底卡在哪"。
+**MA-Monitor 是一个浏览器页面性能实时监测悬浮窗扩展**：在任意网页右上角挂一个可拖拽的小面板，每秒刷新一次，把当前页面的 JS 堆内存、主线程占用率、FPS、长任务、事件循环延迟、DOM 节点数、资源传输量、实时下载速度与上传速度直接显示出来，用来快速判断"页面到底卡在哪"。
+
+面板是**常驻可开关**的：点右下角 × 只会把它隐藏，随时可以通过**点击工具栏上的扩展图标**或按 **Ctrl+Shift+M** 再唤回来，不会再出现"关掉之后就找不回来"的情况。
 
 整个扩展是纯原生 JavaScript 实现，**零依赖、无构建步骤**，克隆下来直接在浏览器里加载即可。
 
@@ -9,15 +22,16 @@
 ## 功能特性
 
 - **实时悬浮窗**：加载页面后自动在右上角挂出面板，采样周期 1 秒，指标变化会即时反映在颜色上（绿 / 黄 / 红）。
-- **七项指标同屏**：JS 堆内存、主线程占用率、FPS、长任务（最近 30 秒窗口）、事件循环延迟、DOM 节点数、资源传输量。
+- **九项指标同屏**：JS 堆内存、主线程占用率、FPS、长任务（最近 30 秒窗口）、事件循环延迟、DOM 节点数、资源传输量、实时下载速度、实时上传速度。
+- **常驻显示/隐藏开关**：右上角 × 只是隐藏面板；点击扩展图标或按 `Ctrl+Shift+M`（macOS 为 `Command+Shift+M`）即可立即唤回，开关状态会被记住。
 - **状态灯联动**：标题栏左侧的小圆点跟随主线程负载变色——空闲/正常为绿、繁忙为黄、卡死为红。
 - **可拖拽**：按住标题栏任意位置拖动，位置自动约束在视口内，窗口缩放后也会被重新夹回可视区域。
 - **可折叠**：单击标题栏（不拖动）折叠 / 展开指标明细。
-- **可关闭**：右上角 × 按钮关闭面板；关闭状态会被记住，不会在每次打开页面时反复弹出。
-- **状态记忆**：位置、折叠状态、关闭状态都持久化保存。
-- **后台自动暂停**：标签页切到后台（`document.hidden`）时停止采样，避免自身消耗干扰观测结果。
+- **状态记忆**：位置、折叠状态、显示/隐藏状态都持久化保存，刷新页面后按上次状态恢复。
+- **后台自动暂停**：标签页切到后台（`document.hidden`）或面板被隐藏时停止采样，避免自身消耗干扰观测结果。
 - **样式隔离**：面板挂载在 Shadow DOM 中，不受页面 CSS 影响，也不会污染页面样式（z-index 取最大值，避免被页面元素遮挡）。
-- **跨浏览器**：同一份 `content.js` 同时适配 Chromium 系（Chrome / Edge）与 Firefox，能力差异在面板上以 `N/A` 明确标注，不伪造数据。
+- **自带图标**：`icons/` 内已提供 16 / 32 / 48 / 128 / 256 五个尺寸，工具栏与扩展管理页均显示项目图标。
+- **跨浏览器**：同一份 `content.js` 同时适配 Chromium 系（Chrome / Edge）与 Firefox 128+，能力差异在面板上以 `N/A` 明确标注，不伪造数据。
 
 ---
 
@@ -32,8 +46,12 @@
 | **事件循环延迟** | 主线程调度延迟，越大说明回调排队越严重 | 每个采样周期用 `setTimeout(fn, 0)` 记录从设定到实际执行的耗时差 | >50ms 黄，>200ms 红 |
 | **DOM 节点** | 页面 DOM 元素总数 | `document.getElementsByTagName('*').length` | >3000 黄，>6000 红 |
 | **资源传输** | 页面已加载资源的总传输字节数与条目数 | 累加 `performance.getEntriesByType('resource')` 中各项的 `transferSize`，显示为 `大小 · N 项` | 仅展示数值，不设阈值 |
+| **下载速度 ↓** | 当前页面的实时下行速率 | 每秒遍历 `performance.getEntriesByType('resource')`，用 `name + startTime` 去重只统计**本采样周期新增**的条目，取 `transferSize`（为 0 时回退 `encodedBodySize`，再为 0 时回退 `decodedBodySize`）累加后除以采样间隔 | 自动切换 `B/s` / `KB/s` / `MB/s`（两位小数）；Resource Timing 不可用时显示 `N/A` |
+| **上传速度 ↑** | 页面 JS 发起的请求的实时上行速率 | 由 `net_hook.js` 在页面主世界 hook `fetch` 与 `XMLHttpRequest.send`，估算请求体字节数并用 `postMessage` 上报，`content.js` 累加后除以采样间隔 | 自动切换 `B/s` / `KB/s` / `MB/s`（两位小数）；无请求或无上报时为 `0.00 B/s` |
 
 > 采样周期为 1000ms；长任务统计窗口为 30 秒；长任务阻塞阈值取 50ms（业界通用口径）。
+>
+> **上传速度的口径说明**：只统计**页面 JS 主动发起的 `fetch` / `XMLHttpRequest` 请求体大小**（按字符串、`URLSearchParams`、`FormData`、`Blob`、`ArrayBuffer`、TypedArray 分别估算，`FormData` 与 `Blob` 只能估算，可能与实际线上字节数存在偏差）。**不包含**浏览器自身的请求（页面导航、图片/脚本等资源加载、预加载、`<form>` 原生提交、`sendBeacon`、WebSocket 上行）以及扩展自身流量。下载速度同理只覆盖 Resource Timing 能观测到的资源，跨域且未返回 `Timing-Allow-Origin` 的资源无法计入。
 
 ---
 
@@ -63,6 +81,8 @@
 
 ### Firefox
 
+> 要求 **Firefox 128 或更高版本**（`manifest.firefox.json` 中 `strict_min_version` 为 `128.0`）。原因是实时上传速度依赖内容脚本的 `world: "MAIN"` 能力，该能力在 Firefox 128 才正式提供；低版本加载会因清单不受支持而失败。
+
 **Firefox 需先把 `manifest.json` 改名为 `manifest.chrome.json`，再把 `manifest.firefox.json` 改名为 `manifest.json`。** 之后：
 
 1. 打开 `about:debugging#/runtime/this-firefox`。
@@ -79,18 +99,39 @@
 
 - **拖动位置**：按住标题栏（写着 MA-Monitor 的那一条）拖动即可移动面板，面板始终被约束在视口内。
 - **折叠 / 展开**：单击标题栏（按下后没有移动就松开）切换折叠状态，折叠后只留标题栏，节省可视面积。
-- **关闭面板**：点击标题栏右侧的 `×`。关闭后本页不再显示，且该状态会被记住。
-- **状态记忆**：面板位置、折叠状态、关闭状态都会被持久化（优先 `chrome.storage.local`，不可用时回退 `localStorage`，两者双写），下次打开页面自动恢复上次的布局。
-- **自动暂停**：标签页切到后台时采样自动停止，切回前台恢复，所以后台页不会持续占用资源。
-- **想重新看到已关闭的面板**：清除扩展存储（`chrome://extensions` → MA-Monitor → 「移除」后重新加载，或在页面控制台执行 `localStorage.removeItem('pagePerfHud:closed')` 并刷新）。存储键统一带 `pagePerfHud:` 前缀，涉及 `position` / `collapsed` / `closed` 三项。
+- **隐藏面板**：点击标题栏右侧的 `×`。它会立即从页面上消失，同时把"隐藏"状态写入存储；隐藏≠卸载，随时可按下一节的方式唤回。
+- **状态记忆**：面板位置、折叠状态、显示/隐藏状态都会被持久化（优先 `chrome.storage.local`，不可用时回退 `localStorage`，两者双写），下次打开页面自动恢复上次的布局。
+- **自动暂停**：标签页切到后台或面板被隐藏时采样自动停止，切回前台 / 重新显示后恢复，所以后台页不会持续占用资源。
+
+---
+
+## 显示与隐藏开关
+
+上一版本点击 `×` 后写入的是"永久关闭"标记，页面里没有任何可点击的入口能把面板重新叫出来，只能手动清扩展存储——这是被反复吐槽的痛点，**本版本已修复**。
+
+现在 `×` 只表示**隐藏**，悬浮窗是常驻可开关的，唤回方式有三种：
+
+| 唤醒方式 | 操作方法 | 适用场景 |
+| --- | --- | --- |
+| **点击扩展图标** | 点击浏览器工具栏右侧的 MA-Monitor 图标（图标显示为项目 logo，悬停提示「MA-Monitor：显示/隐藏悬浮窗」） | 最直观，随时可用 |
+| **快捷键** | `Ctrl+Shift+M`（macOS 为 `Command+Shift+M`），命令名 `toggle-hud` | 不想离开键盘时 |
+| **刷新页面** | 刷新后按上次记录的状态恢复：上次是隐藏就保持隐藏，上次是显示就重新出现 | 保持自己的使用偏好 |
+
+实现方式：
+
+- `background.js` 监听 `action.onClicked`（点图标）与 `commands.onCommand`（快捷键），两者都向当前标签页发送 `{ type: "MA_MONITOR_TOGGLE" }`；在受限页面（`chrome://`、扩展商店、未注入的标签页）发送失败会被静默吞掉，不会报错，也不会弹提示。
+- `content.js` 监听 `runtime.onMessage`，收到 `MA_MONITOR_TOGGLE` 后切换显示/隐藏，并把结果写回存储；页面加载时读取存储里的 `enabled`（默认 `true`，即首次安装/升级后自动显示）决定是否渲染。
+- 图标与快捷键是**同一套开关**：面板可见时按一下变隐藏，隐藏时按一下变可见，互不冲突。
+
+> 若快捷键与其他扩展冲突，可在 `chrome://extensions/shortcuts`（Firefox 为 `about:addons` → 齿轮 → 管理扩展快捷键）里改键；`manifest` 中的 `suggested_key` 只是默认建议值。
 
 ---
 
 ## 兼容性差异
 
-同一份 `content.js` 在三个浏览器中的实际能力：
+同一份 `content.js` 在三个浏览器中的实际能力（Chrome / Edge 要求 **111 及以上**，即清单中 `minimum_chrome_version` 的取值，原因是主世界注入依赖 `world: "MAIN"`；Firefox 一列以 **128 及以上**为准，128 以下不在支持范围内）：
 
-| 指标 | Chrome | Edge | Firefox |
+| 指标 | Chrome | Edge | Firefox 128+ |
 | --- | --- | --- | --- |
 | JS 堆内存 | 可用（`performance.memory`，Chromium 私有扩展 API） | 可用（同为 Chromium 内核） | **不可用**，显示 `N/A`（Firefox 未实现 `performance.memory`） |
 | 主线程占用 | 可用（帧间隔 + 长任务估算） | 可用 | 可用（主要依赖帧间隔估算，精度略低于 Chromium） |
@@ -99,6 +140,8 @@
 | 事件循环延迟 | 可用 | 可用 | 可用 |
 | DOM 节点数 | 可用 | 可用 | 可用 |
 | 资源传输量 | 可用（跨域资源受 TAO 限制，无 `Timing-Allow-Origin` 时该条 `transferSize` 为 0） | 同 Chrome | 可用（同样受跨域 `transferSize` 限制） |
+| 实时下载速度 | 可用（基于 Resource Timing，依赖 `transferSize` / `encodedBodySize` / `decodedBodySize` 回退链） | 同 Chrome | 可用（Firefox 的 Resource Timing 同样提供上述字段，跨域无 TAO 时可能显著偏小） |
+| 实时上传速度 | 可用（`net_hook.js` 以 `world: "MAIN"` 注入主世界 hook `fetch` / `XHR.send`） | 同 Chrome | 可用（需 Firefox 128+，`world: "MAIN"` 从 128 起支持） |
 
 > 面板对不支持的能力一律显示 `N/A`，不会用 0 或估算值顶替，避免误读。
 
@@ -113,6 +156,9 @@
 - `transferSize` 对跨域资源需要对方返回 `Timing-Allow-Origin` 才可读，否则按 0 计入，因此"资源传输"在跨域资源多的站点上会偏小。
 - 悬浮窗自身也会消耗极少量资源（每秒一次采样 + rAF 计帧），在极低配设备上可视为测量噪声。
 - 采样是**周期性快照**，短于 1 秒的瞬时尖峰可能被平均掉。
+- **下载速度**只覆盖 Resource Timing 能观测到的资源请求。跨域资源若未返回 `Timing-Allow-Origin`，`transferSize` 恒为 0，只能退到 `encodedBodySize` / `decodedBodySize`，此时看到的是**压缩/解码后体积的近似值**，与真实线上字节数存在偏差；缓存命中的资源 `transferSize` 也可能是 0。
+- **上传速度**只统计页面 JS 主动发起的 `fetch` / `XMLHttpRequest` 请求体。`FormData` 与 `Blob` 无法在不读取内容的前提下取得精确长度，按估算值上报；页面导航、图片/脚本加载、`sendBeacon`、WebSocket 上行、`<form>` 原生提交以及浏览器自身的网络活动**都不计入**，所以它明显小于系统级或开发者工具里的总上行流量。
+- `net_hook.js` 运行在页面主世界，必须忠实透传原 `fetch` / `XHR` 的返回值、`this` 绑定与异常；一旦 hook 失败会自行 `try/catch` 静默退出，页面网络行为不受影响，此时上传速度恒为 `0.00 B/s`。
 
 ---
 
@@ -121,11 +167,17 @@
 ```
 MA-Monitor/
 ├── manifest.json           # Chromium 系（Chrome / Edge）MV3 清单
-├── manifest.firefox.json   # Firefox 清单（gecko id: ma-monitor@marcushu2004.github.io）
-├── content.js              # 内容脚本：悬浮窗 UI、指标采集与渲染
-├── background.js           # 后台脚本（MV3 service worker / Firefox background scripts）
+├── manifest.firefox.json   # Firefox 128+ 清单（gecko id: ma-monitor@marcushu2004.github.io）
+├── net_hook.js             # 主世界脚本：hook fetch / XHR.send 统计上行字节
+├── content.js              # 内容脚本：悬浮窗 UI、指标采集与渲染、显示/隐藏开关
+├── background.js           # 后台脚本：图标点击与快捷键 -> 发送 MA_MONITOR_TOGGLE
 ├── icons/
-│   └── README.md           # 图标待补说明（当前 manifest 未引用任何图标）
+│   ├── icon16.png
+│   ├── icon32.png
+│   ├── icon48.png
+│   ├── icon128.png
+│   ├── icon256.png         # 可选，用于商店展示
+│   └── README.md           # 图标说明与清单引用方式
 ├── .gitignore
 ├── LICENSE                 # MIT
 └── README.md
@@ -149,17 +201,38 @@ MA-Monitor/
 | 各指标阈值 | 采样函数内：`readJsHeap()`（60% / 80%）、`readDomCount()`（3000 / 6000）、`collectAndRender()` 中的长任务（150 / 600）、FPS（45 / 20）、事件循环延迟（50 / 200）、主线程分档（10 / 40 / 75） |
 | 指标行文案与顺序 | 悬浮窗模板中的 `<tr><th>…</th><td data-role="…">…</td></tr>` 列表 |
 | 新增一项指标 | ① 在模板中加一行 `<tr>` 并给 `td` 一个 `data-role`；② 写一个 `readXxx()` 返回 `{ text, state }`；③ 在 `collectAndRender()` 中用 `setCell('xxx', …)` 输出 |
+| 显示/隐藏快捷键 | 两个 manifest 的 `commands.toggle-hud.suggested_key`（`default` / `mac` 分别对应 Windows·Linux 与 macOS） |
+| 开关消息名 | `background.js` 与 `content.js` 中的 `MSG_TOGGLE`（默认 `MA_MONITOR_TOGGLE`），两处必须一致 |
+| 网速上报消息名 | `net_hook.js` 与 `content.js` 的 `NET_MSG_SOURCE`（默认 `MA_MONITOR_NET`），两处必须一致 |
+| 下载速度去重表上限 | 常量区 `MAX_TRACKED_RESOURCES`（默认 50000，超过后重建基线，避免长页面内存膨胀） |
+| 网速单位换算阈值 | `formatSpeed()` 内的 `1024` 与 `MB`（默认按 1024 进制，≥1024 进 `KB/s`，≥1024×1024 进 `MB/s`） |
+| 自定义上传统计口径 | `net_hook.js` 中的 `sizeOfBody()` 与 `report()`（想统计更多请求体类型时改这里） |
 
-代码组织（`content.js` 内按注释分节）：常量 → 基础工具 → 存储层（`chrome.storage.local` 优先，失败/超时 800ms 回退 `localStorage`，写入双写）→ 样式 → 模板 → 悬浮窗挂载与交互（拖拽 / 折叠 / 关闭）→ 采集器（rAF 计帧、`PerformanceObserver` 长任务、事件循环延迟）→ 采样与渲染 → 启动流程。
+代码组织（`content.js` 内按注释分节）：常量 → 基础工具 → 存储层（`chrome.storage.local` 优先，失败/超时 800ms 回退 `localStorage`，写入双写）→ 样式 → 模板 → 悬浮窗挂载与交互（拖拽 / 折叠 / 隐藏 / `MA_MONITOR_TOGGLE` 开关）→ 采集器（rAF 计帧、`PerformanceObserver` 长任务、事件循环延迟）→ 实时网速（Resource Timing 去重增量 + `net_hook.js` 上报累加）→ 采样与渲染 → 启动流程。
+
+`background.js` 只做两件事：接收图标点击（`action.onClicked`）与快捷键（`commands.onCommand`），向当前标签页转发 `MA_MONITOR_TOGGLE`，失败静默。`net_hook.js` 在页面主世界 hook `fetch` 与 `XMLHttpRequest.prototype.send`，通过 `window.postMessage({ source: "MA_MONITOR_NET", up })` 把每次请求的请求体字节上报给 `content.js`，不改变页面原有网络行为。
 
 ---
 
 ## 图标
 
-**项目图标待作者提供。** 当前 `icons/` 目录仅有说明文件，两个 manifest 均未引用图标，扩展会显示浏览器的默认占位图标（不会因缺图报错）。图标就绪后放入 `icons/` 并在 manifest 的 `icons` 与 `action.default_icon` 中引用，具体步骤见 [`icons/README.md`](icons/README.md)。
+**图标已提供，位于 `icons/`。**
+
+| 文件 | 尺寸 | 用途 |
+| --- | --- | --- |
+| [`icons/icon16.png`](icons/icon16.png) | 16×16 | 扩展管理页、地址栏小图标 |
+| [`icons/icon32.png`](icons/icon32.png) | 32×32 | Windows / 高分屏工具栏 |
+| [`icons/icon48.png`](icons/icon48.png) | 48×48 | 扩展管理页列表、`about:addons` |
+| [`icons/icon128.png`](icons/icon128.png) | 128×128 | 安装确认页、扩展详情页 |
+| [`icons/icon256.png`](icons/icon256.png) | 256×256 | 可选的商店展示尺寸，清单中未引用 |
+
+两套清单均已在 `icons`（扩展整体图标）与 `action.default_icon`（工具栏按钮图标）中引用 16 / 32 / 48 / 128 四种尺寸，`action.default_title` 为「MA-Monitor：显示/隐藏悬浮窗」，悬停即可看到提示。具体引用写法见 [`icons/README.md`](icons/README.md)。
+
+换图标时替换同名 PNG（建议保持正方形、透明背景）后，在扩展管理页点「重新加载」即可生效，无需改清单。
 
 ---
 
 ## 许可证
 
 [MIT](LICENSE) © marcushu2004
+*（内容由AI生成，仅供参考）*

@@ -12,6 +12,13 @@
  *   5) 事件循环延迟（setTimeout(0) 漂移）
  *   6) DOM 节点数
  *   7) 本页资源传输量（Resource Timing 的 transferSize 总和）
+ *   8) 实时下载速度（Resource Timing 新增条目的传输字节 / 采样间隔）
+ *   9) 实时上传速度（页面 JS 发起的 fetch / XHR 请求体字节，由 net_hook.js 上报）
+ *
+ * 显示与隐藏：
+ *   悬浮窗为常驻开关式，可用右下角隐藏按钮、扩展图标点击、快捷键 Ctrl+Shift+M
+ *   （macOS 为 Command+Shift+M）切换；状态写入存储，刷新页面后按上次状态恢复。
+ *   隐藏后点击扩展图标会通过 background 转发 MA_MONITOR_TOGGLE 消息，立即恢复显示。
  *
  * 重要说明：浏览器扩展（内容脚本）无法获取单个标签页真实的 CPU 占用百分比，
  * 因此本文件用「主线程占用率 / FPS / 长任务阻塞」作为页面负载的等价度量。
@@ -43,8 +50,11 @@
   var STORE_PREFIX = 'pagePerfHud:';
   var KEY_POSITION = 'position';
   var KEY_COLLAPSED = 'collapsed';
-  var KEY_CLOSED = 'closed';
+  var KEY_ENABLED = 'enabled';         // 悬浮窗常驻开关：true=显示，false=隐藏
   var DEFAULT_MARGIN = 16;
+  var MSG_TOGGLE = 'MA_MONITOR_TOGGLE'; // background 转发的显示/隐藏指令
+  var NET_MSG_SOURCE = 'MA_MONITOR_NET'; // net_hook.js 上报的标记
+  var MAX_TRACKED_RESOURCES = 50000;    // 下载速度去重表的容量上限
 
   /* =======================================================================
    * 2. 基础工具
@@ -69,6 +79,28 @@
     } catch (e) {
       return fallback;
     }
+  }
+
+  /**
+   * 取扩展 API 命名空间（优先 browser.*，其次 chrome.*）。
+   * 两者在 MV3 中语义一致，这里只用于注册 onMessage 监听。
+   */
+  function getExtensionApi() {
+    var api = safeCall(function () {
+      if (typeof browser !== 'undefined' && browser && browser.runtime &&
+          browser.runtime.onMessage) {
+        return browser;
+      }
+      return null;
+    }, null);
+    if (api) return api;
+    return safeCall(function () {
+      if (typeof chrome !== 'undefined' && chrome && chrome.runtime &&
+          chrome.runtime.onMessage) {
+        return chrome;
+      }
+      return null;
+    }, null);
   }
 
   /* =======================================================================
@@ -170,7 +202,7 @@
    * ===================================================================== */
   var runtime = {
     mounted: false,
-    closed: false,
+    enabled: true,          // 显示/隐藏开关（持久化到存储）
     collapsed: false,
     running: false,
     rafId: 0,
@@ -184,7 +216,12 @@
     frameIntervalCount: 0,
     sampleStart: 0,
     longTasks: [],
-    loopDelay: NaN
+    loopDelay: NaN,
+    // 网速统计
+    resourceSeen: null,     // Set：已统计过的资源键（name + startTime）
+    upBytes: 0,             // 本周期累计的上行请求体字节
+    downBytes: 0,           // 最近一次采样周期内的下行字节
+    netHooked: false        // 是否收到过 net_hook.js 的上报
   };
 
   var ui = {
@@ -289,7 +326,7 @@
     '  <span class="chev" data-role="chev">&#9654;</span>',
     '  <span class="dot" data-role="dot" data-level="idle"></span>',
     '  <span class="title" data-role="title">MA-Monitor</span>',
-    '  <button class="btn" type="button" data-role="close" data-no-drag="1" title="关闭（本次会话不再显示）" aria-label="关闭">&times;</button>',
+    '  <button class="btn" type="button" data-role="hide" data-no-drag="1" title="隐藏悬浮窗（点击扩展图标或按 Ctrl+Shift+M 可再次显示）" aria-label="隐藏">&times;</button>',
     '</div>',
     '<div class="body" data-role="body">',
     '  <table>',
@@ -301,9 +338,11 @@
     '      <tr><th>事件循环延迟</th><td data-role="loopdelay" data-state="na">—</td></tr>',
     '      <tr><th>DOM 节点</th><td data-role="dom" data-state="na">—</td></tr>',
     '      <tr><th>资源传输</th><td data-role="transfer" data-state="na">—</td></tr>',
+    '      <tr><th>下载速度 ↓</th><td data-role="down" data-state="na">—</td></tr>',
+    '      <tr><th>上传速度 ↑</th><td data-role="up" data-state="na">—</td></tr>',
     '    </tbody>',
     '  </table>',
-    '  <div class="foot" data-role="foot">估算值 · 每秒刷新</div>',
+    '  <div class="foot" data-role="foot">估算值 · 每秒刷新 · 图标/Ctrl+Shift+M 开关</div>',
     '</div>'
   ].join('\n');
 
@@ -335,7 +374,7 @@
   }
 
   function mount() {
-    if (runtime.mounted) return true;
+    if (runtime.mounted) return ensureAttached();
 
     var host = document.createElement('div');
     host.id = 'page-perf-hud-host';
@@ -387,6 +426,21 @@
     bindInteractions();
     applyDefaultPosition();
     return true;
+  }
+
+  /**
+   * 保证宿主节点仍然挂在文档上（页面替换 body 或宿主节点被删时可自动补挂）。
+   */
+  function ensureAttached() {
+    try {
+      if (!ui.host) return false;
+      var container = document.body || document.documentElement;
+      if (!container) return false;
+      if (ui.host.parentNode !== container) container.appendChild(ui.host);
+      return true;
+    } catch (e) {
+      return false;
+    }
   }
 
   function applyDefaultPosition() {
@@ -592,17 +646,17 @@
       }, false);
     }
 
-    var closeBtn = ui.els.close;
-    if (closeBtn) {
-      closeBtn.addEventListener('click', function (e) {
+    var hideBtn = ui.els.hide;
+    if (hideBtn) {
+      hideBtn.addEventListener('click', function (e) {
         try {
           e.stopPropagation();
           e.preventDefault();
         } catch (err) { /* ignore */ }
-        closeHud();
+        setEnabled(false, true);
       }, false);
-      // 阻止关闭按钮上的按下事件触发折叠逻辑
-      closeBtn.addEventListener('pointerdown', function (e) {
+      // 阻止隐藏按钮上的按下事件触发折叠逻辑
+      hideBtn.addEventListener('pointerdown', function (e) {
         try { e.stopPropagation(); } catch (err) { /* ignore */ }
       }, false);
     }
@@ -618,16 +672,48 @@
     }, false);
   }
 
-  function closeHud() {
-    runtime.closed = true;
-    stopCollect();
-    storageSet(KEY_CLOSED, true);
-    try {
-      if (ui.host && ui.host.parentNode) ui.host.parentNode.removeChild(ui.host);
-    } catch (e) { /* ignore */ }
-    try {
-      document.removeEventListener('visibilitychange', onVisibilityChange, false);
-    } catch (e) { /* ignore */ }
+  /**
+   * 显示 / 隐藏开关（常驻、可恢复）。
+   * persist = true 时把状态写入存储，刷新页面后按上次状态恢复。
+   * 隐藏只是不再渲染并暂停采集，不会「永久不再显示」，因此随时可恢复。
+   */
+  function setEnabled(enabled, persist) {
+    var on = !!enabled;
+    runtime.enabled = on;
+
+    if (persist) storageSet(KEY_ENABLED, on);
+
+    if (on) {
+      if (!mount()) return false;
+      ensureAttached();
+      try {
+        if (ui.host) {
+          ui.host.style.display = 'block';
+          ui.host.style.opacity = '1';
+        }
+      } catch (e) { /* ignore */ }
+      // 恢复显示时重置计数器，避免把隐藏期间的流量算进第一个采样周期
+      resetNetCounters();
+      try {
+        document.addEventListener('visibilitychange', onVisibilityChange, false);
+      } catch (e) { /* ignore */ }
+      if (!document.hidden) startCollect();
+    } else {
+      stopCollect();
+      try {
+        if (ui.host) ui.host.style.display = 'none';
+      } catch (e) { /* ignore */ }
+      try {
+        document.removeEventListener('visibilitychange', onVisibilityChange, false);
+      } catch (e) { /* ignore */ }
+    }
+
+    return on;
+  }
+
+  /** 在显示与隐藏之间切换，返回切换后的可见状态 */
+  function toggleHud() {
+    return setEnabled(!runtime.enabled, true);
   }
 
   /* =======================================================================
@@ -719,6 +805,9 @@
     runtime.sampleStart = now();
     runtime.loopDelay = NaN;
 
+    // 网速计数器随采集周期起点一起重置，避免上一周期的残留字节被计入
+    resetNetCounters();
+
     startObserver();
 
     try {
@@ -788,6 +877,140 @@
     }, { text: 'N/A', state: 'na' });
   }
 
+  /* -----------------------------------------------------------------------
+   * g2) 实时上下行速度
+   * --------------------------------------------------------------------- */
+
+  function ensureSeenSet() {
+    if (!runtime.resourceSeen) {
+      runtime.resourceSeen = safeCall(function () { return new Set(); }, null);
+    }
+    return runtime.resourceSeen;
+  }
+
+  function resourceKey(entry) {
+    try {
+      return String(entry.name) + '|' + String(entry.startTime);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function entryBytes(entry) {
+    var size = isNum(entry.transferSize) ? entry.transferSize : 0;
+    if (size === 0 && isNum(entry.encodedBodySize)) size = entry.encodedBodySize;
+    if (size === 0 && isNum(entry.decodedBodySize)) size = entry.decodedBodySize;
+    return size > 0 ? size : 0;
+  }
+
+  /**
+   * 把当前已有的资源条目全部标记为「已统计」，首次采样不会把历史资源算成瞬时下载速度。
+   */
+  function initDownloadBaseline() {
+    var seen = ensureSeenSet();
+    if (!seen) return;
+    safeCall(function () {
+      if (typeof performance.getEntriesByType !== 'function') return;
+      var entries = performance.getEntriesByType('resource') || [];
+      for (var i = 0; i < entries.length; i++) {
+        var key = resourceKey(entries[i]);
+        if (key) seen.add(key);
+      }
+    }, null);
+  }
+
+  /**
+   * 统计本采样周期内「新增」资源条目的传输字节数。
+   * 返回 null 表示 Resource Timing 不可用。
+   */
+  function collectDownloadBytes() {
+    var seen = ensureSeenSet();
+    if (!seen) return null;
+
+    return safeCall(function () {
+      if (typeof performance.getEntriesByType !== 'function') return null;
+      var entries = performance.getEntriesByType('resource');
+      if (!entries || typeof entries.length !== 'number') return null;
+
+      // 极端长页面保护：去重表过大时重建基线，避免内存无限增长
+      if (seen.size > MAX_TRACKED_RESOURCES && entries.length < seen.size / 2) {
+        seen.clear();
+      }
+
+      var total = 0;
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (!entry) continue;
+        var key = resourceKey(entry);
+        if (!key) continue;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        total += entryBytes(entry);
+      }
+      return total;
+    }, null);
+  }
+
+  function resetNetCounters() {
+    runtime.upBytes = 0;
+    runtime.downBytes = 0;
+    var seen = ensureSeenSet();
+    if (seen && typeof seen.clear === 'function') safeCall(function () { seen.clear(); }, null);
+    initDownloadBaseline();
+  }
+
+  /** 把「字节 / 采样间隔」格式化为 B/s、KB/s、MB/s（保留两位小数） */
+  function formatSpeed(bytes, elapsedMs) {
+    if (!isNum(bytes) || bytes < 0) return { text: 'N/A', state: 'na' };
+    var secs = isNum(elapsedMs) && elapsedMs > 0 ? elapsedMs / 1000 : SAMPLE_INTERVAL / 1000;
+    var bps = bytes / secs;
+    if (!isNum(bps) || bps < 0) return { text: 'N/A', state: 'na' };
+    var text;
+    if (bps >= MB) {
+      text = (bps / MB).toFixed(2) + ' MB/s';
+    } else if (bps >= 1024) {
+      text = (bps / 1024).toFixed(2) + ' KB/s';
+    } else {
+      text = bps.toFixed(2) + ' B/s';
+    }
+    return { text: text, state: '' };
+  }
+
+  /** net_hook.js（主世界）通过 postMessage 上报的上行字节 */
+  function onNetMessage(event) {
+    try {
+      if (!runtime.enabled) return;
+      if (!event || event.source !== window) return;
+      var data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.source !== NET_MSG_SOURCE) return;
+      var up = data.up;
+      if (!isNum(up) || up <= 0) return;
+      runtime.netHooked = true;
+      runtime.upBytes += up;
+      if (runtime.upBytes > 1e12) runtime.upBytes = 0; // 异常值保护
+    } catch (e) { /* ignore */ }
+  }
+
+  /** 接收 background 转发的显示/隐藏指令 */
+  function onRuntimeMessage(message, sender, sendResponse) {
+    try {
+      if (!message || message.type !== MSG_TOGGLE) return;
+      var visible = toggleHud();
+      try {
+        if (typeof sendResponse === 'function') sendResponse({ ok: true, enabled: visible });
+      } catch (e) { /* ignore */ }
+    } catch (e) { /* ignore */ }
+  }
+
+  function registerMessageListener() {
+    var api = getExtensionApi();
+    if (!api) return;
+    try {
+      api.runtime.onMessage.addListener(onRuntimeMessage);
+    } catch (e) { /* ignore */ }
+  }
+
   function readDomCount() {
     return safeCall(function () {
       var n = document.getElementsByTagName('*').length;
@@ -798,7 +1021,7 @@
   }
 
   function collectAndRender() {
-    if (!runtime.mounted || runtime.closed) return;
+    if (!runtime.mounted || !runtime.enabled) return;
 
     var t = now();
     var elapsedMs = t - runtime.sampleStart;
@@ -896,6 +1119,22 @@
     var transfer = readTransfer();
     setCell('transfer', transfer.text, transfer.state);
 
+    /* ---------- h) 实时下载速度（Resource Timing 新增条目） ---------- */
+    var downBytes = collectDownloadBytes();
+    if (downBytes === null) {
+      setCell('down', 'N/A', 'na');
+    } else {
+      runtime.downBytes = downBytes;
+      var downSpeed = formatSpeed(downBytes, elapsedMs);
+      setCell('down', downSpeed.text, downSpeed.state);
+    }
+
+    /* ---------- i) 实时上传速度（net_hook.js 上报的请求体字节） ---------- */
+    var upSnapshot = runtime.upBytes;
+    runtime.upBytes = 0;
+    var upSpeed = formatSpeed(upSnapshot, elapsedMs);
+    setCell('up', upSpeed.text, upSpeed.state);
+
     /* ---------- 重置本周期的帧统计 ---------- */
     runtime.sampleStart = t;
     runtime.frameCount = 0;
@@ -913,58 +1152,67 @@
       if (document.hidden) {
         // 页面不可见时暂停采集，避免自身影响被测量的数据
         stopCollect();
-      } else if (runtime.mounted && !runtime.closed) {
+      } else if (runtime.mounted && runtime.enabled) {
         startCollect();
       }
     } catch (e) { /* ignore */ }
   }
 
+  /**
+   * 按存储状态完成首次渲染。
+   * enabled 缺失（首次安装或旧版本升级）按显示处理；显式为 false 则保持隐藏，
+   * 等待扩展图标 / 快捷键唤醒。
+   */
+  function applyStoredState(enabledValue, collapsedValue, positionValue, usePosition) {
+    var enabled = (enabledValue === undefined || enabledValue === null) ? true : !!enabledValue;
+    runtime.enabled = enabled;
+    if (!enabled) return;
+
+    if (!mount()) return;
+
+    applyCollapsed(!!collapsedValue, false);
+
+    if (usePosition && positionValue && isNum(positionValue.left) && isNum(positionValue.top)) {
+      var rect = safeCall(function () { return ui.host.getBoundingClientRect(); }, null);
+      var w = rect ? rect.width : 252;
+      var h = rect ? rect.height : 160;
+      var clamped = clampPosition(positionValue.left, positionValue.top, w, h);
+      placeAt(clamped.left, clamped.top);
+    }
+
+    try { ui.host.style.opacity = '1'; } catch (e) { /* ignore */ }
+
+    try {
+      document.addEventListener('visibilitychange', onVisibilityChange, false);
+      window.addEventListener('pagehide', stopCollect, false);
+    } catch (e) { /* ignore */ }
+
+    startCollect();
+    // 首屏立即出一帧占位数据（不含比率指标）
+    setCell('dom', readDomCount().text, '');
+  }
+
   function boot() {
+    // 监听先注册：即使上次是隐藏状态，也要能立刻响应唤醒指令
+    registerMessageListener();
+    try {
+      window.addEventListener('message', onNetMessage, false);
+    } catch (e) { /* ignore */ }
+
     Promise.all([
-      storageGet(KEY_CLOSED),
+      storageGet(KEY_ENABLED),
       storageGet(KEY_COLLAPSED),
       storageGet(KEY_POSITION)
     ]).then(function (values) {
       try {
-        var closed = !!values[0];
-        if (closed) {
-          runtime.closed = true;
-          return;
-        }
-
-        if (!mount()) return;
-
-        var collapsed = !!values[1];
-        applyCollapsed(collapsed, false);
-
-        var pos = values[2];
-        if (pos && isNum(pos.left) && isNum(pos.top)) {
-          var rect = safeCall(function () { return ui.host.getBoundingClientRect(); }, null);
-          var w = rect ? rect.width : 252;
-          var h = rect ? rect.height : 160;
-          var clamped = clampPosition(pos.left, pos.top, w, h);
-          placeAt(clamped.left, clamped.top);
-        }
-
-        try { ui.host.style.opacity = '1'; } catch (e) { /* ignore */ }
-
-        document.addEventListener('visibilitychange', onVisibilityChange, false);
-        window.addEventListener('pagehide', stopCollect, false);
-
-        startCollect();
-        // 首屏立即出一帧占位数据（不含比率指标）
-        setCell('dom', readDomCount().text, '');
+        applyStoredState(values[0], values[1], values[2], true);
       } catch (e) {
         /* 任何异常都不应影响宿主页面 */
       }
     })['catch'](function () {
       /* 存储读取失败时也应正常显示：直接用默认配置挂载 */
       try {
-        if (runtime.closed) return;
-        if (!mount()) return;
-        ui.host.style.opacity = '1';
-        document.addEventListener('visibilitychange', onVisibilityChange, false);
-        startCollect();
+        applyStoredState(undefined, false, null, false);
       } catch (e) { /* ignore */ }
     });
   }
@@ -977,9 +1225,15 @@
           mounted: runtime.mounted,
           running: runtime.running,
           collapsed: runtime.collapsed,
-          closed: runtime.closed,
+          enabled: runtime.enabled,
+          netHooked: runtime.netHooked,
+          upBytes: runtime.upBytes,
+          downBytes: runtime.downBytes,
           longTaskSupported: runtime.longTaskSupported
         };
+      },
+      toggle: function () {
+        return toggleHud();
       }
     };
   } catch (e) { /* ignore */ }
