@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "MA-Monitor",
+  "version": "1.0.0",
+  "description": "MA-Monitor：在网页上显示可拖拽的悬浮窗，实时监测页面的 JS 堆内存、主线程占用率、FPS、长任务、事件循环延迟、DOM 节点数与资源传输量。",
+  "permissions": [
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "action": {
+    "default_title": "MA-Monitor"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ma-monitor@marcushu2004.github.io",
+      "strict_min_version": "115.0"
+    }
+  }
+}
