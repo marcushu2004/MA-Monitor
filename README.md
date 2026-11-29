@@ -27,6 +27,16 @@ Everything is plain vanilla JavaScript with **zero dependencies and no build ste
 
 ---
 
+## Screenshots
+
+### Edge
+![Edge](docs/screenshots/Edge.png)
+
+### Chrome
+![Chrome](docs/screenshots/Chrome.png)
+
+---
+
 ## Metrics
 
 | Metric | What it shows | How it is collected | Thresholds |
