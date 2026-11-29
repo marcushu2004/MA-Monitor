@@ -51,6 +51,7 @@
   var KEY_POSITION = 'position';
   var KEY_COLLAPSED = 'collapsed';
   var KEY_ENABLED = 'enabled';         // 悬浮窗常驻开关：true=显示，false=隐藏
+  var KEY_LANG = 'lang';               // 界面语言：'zh' | 'en'
   var DEFAULT_MARGIN = 16;
   var MSG_TOGGLE = 'MA_MONITOR_TOGGLE'; // background 转发的显示/隐藏指令
   var NET_MSG_SOURCE = 'MA_MONITOR_NET'; // net_hook.js 上报的标记
@@ -202,6 +203,7 @@
    * ===================================================================== */
   var runtime = {
     mounted: false,
+    lang: 'zh',             // 界面语言：'zh' | 'en'（boot 时按存储 / navigator.language 解析）
     enabled: true,          // 显示/隐藏开关（持久化到存储）
     collapsed: false,
     running: false,
@@ -300,6 +302,7 @@
     '  font-family: inherit;',
     '}',
     '.btn:hover { background: rgba(255, 255, 255, 0.14); color: #ffffff; }',
+    '.btn-lang { font-size: 10px; font-weight: 600; letter-spacing: 0.2px; padding: 0 2px; }',
     '.body { padding: 6px 8px 7px; }',
     '.hud.collapsed .body { display: none; }',
     'table { width: 100%; border-collapse: collapse; table-layout: fixed; }',
@@ -326,25 +329,191 @@
     '  <span class="chev" data-role="chev">&#9654;</span>',
     '  <span class="dot" data-role="dot" data-level="idle"></span>',
     '  <span class="title" data-role="title">MA-Monitor</span>',
-    '  <button class="btn" type="button" data-role="hide" data-no-drag="1" title="隐藏悬浮窗（点击扩展图标或按 Ctrl+Shift+M 可再次显示）" aria-label="隐藏">&times;</button>',
+    '  <button class="btn btn-lang" type="button" data-role="lang" data-no-drag="1" title="">文/A</button>',
+    '  <button class="btn" type="button" data-role="hide" data-no-drag="1" title="">&times;</button>',
     '</div>',
     '<div class="body" data-role="body">',
     '  <table>',
     '    <tbody>',
-    '      <tr><th>JS 堆内存</th><td data-role="jsheap" data-state="na">—</td></tr>',
-    '      <tr><th>主线程占用</th><td data-role="busy" data-state="na">—</td></tr>',
-    '      <tr><th>FPS</th><td data-role="fps" data-state="na">—</td></tr>',
-    '      <tr><th>长任务(30s)</th><td data-role="longtask" data-state="na">—</td></tr>',
-    '      <tr><th>事件循环延迟</th><td data-role="loopdelay" data-state="na">—</td></tr>',
-    '      <tr><th>DOM 节点</th><td data-role="dom" data-state="na">—</td></tr>',
-    '      <tr><th>资源传输</th><td data-role="transfer" data-state="na">—</td></tr>',
-    '      <tr><th>下载速度 ↓</th><td data-role="down" data-state="na">—</td></tr>',
-    '      <tr><th>上传速度 ↑</th><td data-role="up" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-jsheap"></th><td data-role="jsheap" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-busy"></th><td data-role="busy" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-fps"></th><td data-role="fps" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-longtask"></th><td data-role="longtask" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-loopdelay"></th><td data-role="loopdelay" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-dom"></th><td data-role="dom" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-transfer"></th><td data-role="transfer" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-down"></th><td data-role="down" data-state="na">—</td></tr>',
+    '      <tr><th data-role="lbl-up"></th><td data-role="up" data-state="na">—</td></tr>',
     '    </tbody>',
     '  </table>',
-    '  <div class="foot" data-role="foot">估算值 · 每秒刷新 · 图标/Ctrl+Shift+M 开关</div>',
+    '  <div class="foot" data-role="foot"></div>',
     '</div>'
   ].join('\n');
+
+  /* =======================================================================
+   * 5.5 文案（中 / 英双语）
+   * ---------------------------------------------------------------------
+   * 只翻译界面文案；单位（B/s、KB/s、MB/s、ms、MB、%）、指标数值与 N/A 不翻译。
+   * 语言偏好持久化在 lang 键（zh / en）。
+   * ===================================================================== */
+  var METRIC_KEYS = ['jsheap', 'busy', 'fps', 'longtask', 'loopdelay', 'dom', 'transfer', 'down', 'up'];
+
+  var I18N = {
+    zh: {
+      title: 'MA-Monitor',
+      langLabel: '文/A',
+      langTitle: 'Switch to English',
+      langAria: '切换到英文界面',
+      hideTitle: '隐藏悬浮窗（点击扩展图标或按 Ctrl+Shift+M 可再次显示）',
+      hideAria: '隐藏',
+      collapseHint: '单击标题栏折叠，按住标题栏可拖拽移动',
+      expandHint: '单击标题栏展开，按住标题栏可拖拽移动',
+      foot: '估算值 · 每秒刷新 · 图标/Ctrl+Shift+M 开关',
+      metrics: {
+        jsheap: 'JS 堆内存',
+        busy: '主线程占用',
+        fps: 'FPS',
+        longtask: '长任务(30s)',
+        loopdelay: '事件循环延迟',
+        dom: 'DOM 节点',
+        transfer: '资源传输',
+        down: '下载速度 ↓',
+        up: '上传速度 ↑'
+      },
+      tips: {
+        jsheap: '已用 JS 堆 / 堆上限（performance.memory）',
+        busy: '主线程占用率估算：帧间隔偏离 16.7ms 的程度与本周期长任务占比取较大值',
+        fps: '一个采样周期内 requestAnimationFrame 的平均帧率',
+        longtask: '最近 30 秒内 ≥50ms 的 Long Task 次数与累计阻塞时长',
+        loopdelay: 'setTimeout(0) 从排队到实际执行的延迟',
+        dom: '页面 DOM 元素总数',
+        transfer: 'Resource Timing 累计传输字节数与资源条目数',
+        down: '本采样周期新增资源的下行速率',
+        up: '页面 JS 发起的 fetch / XHR 请求体上行速率'
+      },
+      levels: { idle: '空闲', normal: '正常', busy: '繁忙', stuck: '卡死' },
+      longtaskCount: function (n, ms) { return n + ' 次 · ' + ms + ' ms'; },
+      longtaskUnsupported: 'N/A（不支持）',
+      transferCount: function (n) { return ' · ' + n + ' 项'; }
+    },
+    en: {
+      title: 'MA-Monitor',
+      langLabel: '文/A',
+      langTitle: '切换到中文',
+      langAria: 'Switch to Chinese',
+      hideTitle: 'Hide HUD (click the extension icon or press Ctrl+Shift+M to show it again)',
+      hideAria: 'Hide',
+      collapseHint: 'Click the header to collapse; drag the header to move',
+      expandHint: 'Click the header to expand; drag the header to move',
+      foot: 'Estimates · 1s refresh · icon / Ctrl+Shift+M toggles',
+      metrics: {
+        jsheap: 'JS Heap',
+        busy: 'Main Thread',
+        fps: 'FPS',
+        longtask: 'Long Tasks (30s)',
+        loopdelay: 'Loop Delay',
+        dom: 'DOM Nodes',
+        transfer: 'Transferred',
+        down: 'Download ↓',
+        up: 'Upload ↑'
+      },
+      tips: {
+        jsheap: 'Used JS heap / heap limit (performance.memory)',
+        busy: 'Estimated main-thread usage: the larger of frame-interval deviation from 16.7ms and long-task share',
+        fps: 'Average requestAnimationFrame rate within one sample cycle',
+        longtask: 'Count and total blocking time of Long Tasks ≥50ms in the last 30 seconds',
+        loopdelay: 'Delay of setTimeout(0) from scheduling to actual execution',
+        dom: 'Total number of DOM elements on the page',
+        transfer: 'Cumulative bytes and entry count reported by Resource Timing',
+        down: 'Downstream rate of resources newly observed in this sample cycle',
+        up: 'Upstream rate of request bodies sent by page fetch / XHR'
+      },
+      levels: { idle: 'Idle', normal: 'Normal', busy: 'Busy', stuck: 'Stuck' },
+      longtaskCount: function (n, ms) { return n + ' · ' + ms + ' ms'; },
+      longtaskUnsupported: 'N/A (unsupported)',
+      transferCount: function (n) { return ' · ' + n + ' items'; }
+    }
+  };
+
+  /** 当前语言文案包（异常时回退中文，保证永不缺项） */
+  function langDict() {
+    var d = I18N[runtime.lang];
+    return d || I18N.zh;
+  }
+
+  /** 归一化语言值：zh* -> zh，en* -> en，其余返回 null */
+  function normalizeLang(value) {
+    var s = String(value === undefined || value === null ? '' : value).toLowerCase();
+    if (s.indexOf('zh') === 0) return 'zh';
+    if (s.indexOf('en') === 0) return 'en';
+    return null;
+  }
+
+  /** 从未设置过语言时：navigator.language 以 zh 开头判为中文，其余一律英文 */
+  function detectDefaultLang() {
+    var nav = safeCall(function () {
+      if (navigator.language) return navigator.language;
+      var list = navigator.languages;
+      if (list && list.length) return list[0];
+      return '';
+    }, '');
+    return normalizeLang(nav) === 'zh' ? 'zh' : 'en';
+  }
+
+  /** 标题栏 hover 提示随折叠状态切换 */
+  function syncHeaderHint() {
+    try {
+      if (!ui.els.header) return;
+      var d = langDict();
+      ui.els.header.setAttribute('title', runtime.collapsed ? d.expandHint : d.collapseHint);
+    } catch (e) { /* ignore */ }
+  }
+
+  /** 按当前语言重绘全部静态文案（标题、指标名、hover 提示、按钮 title、页脚） */
+  function applyLangTexts() {
+    var d = langDict();
+    try {
+      if (ui.els.title) ui.els.title.textContent = d.title;
+      if (ui.els.foot) ui.els.foot.textContent = d.foot;
+      if (ui.els.hide) {
+        ui.els.hide.setAttribute('title', d.hideTitle);
+        ui.els.hide.setAttribute('aria-label', d.hideAria);
+      }
+      if (ui.els.lang) {
+        ui.els.lang.textContent = d.langLabel;
+        ui.els.lang.setAttribute('title', d.langTitle);
+        ui.els.lang.setAttribute('aria-label', d.langAria);
+      }
+      for (var i = 0; i < METRIC_KEYS.length; i++) {
+        var k = METRIC_KEYS[i];
+        var label = ui.els['lbl-' + k];
+        if (label) {
+          label.textContent = d.metrics[k];
+          label.setAttribute('title', d.tips[k]);
+        }
+      }
+      syncHeaderHint();
+    } catch (e) { /* ignore */ }
+  }
+
+  /**
+   * 切换语言：持久化 + 立即重绘（含依赖状态文案的指标单元格），不刷新页面。
+   * 只影响文案层，不触碰采集、显隐、拖拽、折叠与位置记忆逻辑。
+   */
+  function setLang(lang, persist) {
+    var next = normalizeLang(lang) || detectDefaultLang();
+    runtime.lang = next;
+    if (persist) storageSet(KEY_LANG, next);
+    applyLangTexts();
+    if (runtime.mounted && runtime.enabled) {
+      try { collectAndRender(); } catch (e) { /* ignore */ }
+    }
+    return next;
+  }
+
+  function toggleLang() {
+    return setLang(runtime.lang === 'zh' ? 'en' : 'zh', true);
+  }
 
   /* =======================================================================
    * 6. 视图层
@@ -411,6 +580,8 @@
         var role = nodes[i].getAttribute('data-role');
         if (role) ui.els[role] = nodes[i];
       }
+      // 文案必须在挂载到页面之前按当前语言填好，避免首帧出现空标签
+      applyLangTexts();
 
       var container = document.body || document.documentElement;
       if (!container) return false;
@@ -512,6 +683,8 @@
       }
     } catch (e) { /* ignore */ }
     if (persist) storageSet(KEY_COLLAPSED, runtime.collapsed);
+    // 折叠状态变化后同步标题栏提示文案
+    syncHeaderHint();
     // 展开后尺寸变大，需要重新约束在视口内
     clampCurrentPosition();
   }
@@ -657,6 +830,21 @@
       }, false);
       // 阻止隐藏按钮上的按下事件触发折叠逻辑
       hideBtn.addEventListener('pointerdown', function (e) {
+        try { e.stopPropagation(); } catch (err) { /* ignore */ }
+      }, false);
+    }
+
+    // 语言切换按钮：点击在中 / 英之间切换，仅重绘文案，不影响采集与显隐
+    var langBtn = ui.els.lang;
+    if (langBtn) {
+      langBtn.addEventListener('click', function (e) {
+        try {
+          e.stopPropagation();
+          e.preventDefault();
+        } catch (err) { /* ignore */ }
+        toggleLang();
+      }, false);
+      langBtn.addEventListener('pointerdown', function (e) {
         try { e.stopPropagation(); } catch (err) { /* ignore */ }
       }, false);
     }
@@ -873,7 +1061,7 @@
       }
       var mb = total / MB;
       var text = mb >= 1 ? mb.toFixed(2) + ' MB' : (total / 1024).toFixed(0) + ' KB';
-      return { text: text + ' · ' + entries.length + ' 项', state: '' };
+      return { text: text + langDict().transferCount(entries.length), state: '' };
     }, { text: 'N/A', state: 'na' });
   }
 
@@ -1050,9 +1238,9 @@
 
     if (runtime.longTaskSupported) {
       var ltState = kept.length > 0 ? (blockingTotal > 600 ? 'bad' : (blockingTotal > 150 ? 'warn' : 'ok')) : 'ok';
-      setCell('longtask', kept.length + ' 次 · ' + blockingTotal.toFixed(0) + ' ms', ltState);
+      setCell('longtask', langDict().longtaskCount(kept.length, blockingTotal.toFixed(0)), ltState);
     } else {
-      setCell('longtask', 'N/A（不支持）', 'na');
+      setCell('longtask', langDict().longtaskUnsupported, 'na');
     }
 
     /* ---------- b) 主线程占用率（估算） ---------- */
@@ -1079,16 +1267,17 @@
     if (!hidden && frameCountSnapshot === 0 && elapsedMs >= 500) busyPercent = 100;
 
     if (isNum(busyPercent)) {
-      var level, levelText, busyState;
+      var level, busyState;
       if (busyPercent < 10) {
-        level = 'idle'; levelText = '空闲'; busyState = 'ok';
+        level = 'idle'; busyState = 'ok';
       } else if (busyPercent < 40) {
-        level = 'normal'; levelText = '正常'; busyState = 'ok';
+        level = 'normal'; busyState = 'ok';
       } else if (busyPercent < 75) {
-        level = 'busy'; levelText = '繁忙'; busyState = 'warn';
+        level = 'busy'; busyState = 'warn';
       } else {
-        level = 'stuck'; levelText = '卡死'; busyState = 'bad';
+        level = 'stuck'; busyState = 'bad';
       }
+      var levelText = langDict().levels[level] || level;
       setCell('busy', busyPercent.toFixed(0) + '% · ' + levelText, busyState);
       setLevel(level);
     } else {
@@ -1202,9 +1391,13 @@
     Promise.all([
       storageGet(KEY_ENABLED),
       storageGet(KEY_COLLAPSED),
-      storageGet(KEY_POSITION)
+      storageGet(KEY_POSITION),
+      storageGet(KEY_LANG)
     ]).then(function (values) {
       try {
+        // 语言：优先用上次选择，从未设置过时按 navigator.language 判定
+        runtime.lang = normalizeLang(values[3]) || detectDefaultLang();
+        applyLangTexts();
         applyStoredState(values[0], values[1], values[2], true);
       } catch (e) {
         /* 任何异常都不应影响宿主页面 */
@@ -1212,6 +1405,8 @@
     })['catch'](function () {
       /* 存储读取失败时也应正常显示：直接用默认配置挂载 */
       try {
+        runtime.lang = detectDefaultLang();
+        applyLangTexts();
         applyStoredState(undefined, false, null, false);
       } catch (e) { /* ignore */ }
     });
@@ -1226,6 +1421,7 @@
           running: runtime.running,
           collapsed: runtime.collapsed,
           enabled: runtime.enabled,
+          lang: runtime.lang,
           netHooked: runtime.netHooked,
           upBytes: runtime.upBytes,
           downBytes: runtime.downBytes,
@@ -1234,6 +1430,12 @@
       },
       toggle: function () {
         return toggleHud();
+      },
+      setLang: function (lang) {
+        return setLang(lang, true);
+      },
+      toggleLang: function () {
+        return toggleLang();
       }
     };
   } catch (e) { /* ignore */ }
