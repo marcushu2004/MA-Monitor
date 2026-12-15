@@ -56,6 +56,7 @@
   var MSG_TOGGLE = 'MA_MONITOR_TOGGLE'; // background 转发的显示/隐藏指令
   var NET_MSG_SOURCE = 'MA_MONITOR_NET'; // net_hook.js 上报的标记
   var MAX_TRACKED_RESOURCES = 50000;    // 下载速度去重表的容量上限
+  var RESOURCE_BUFFER_SIZE = 3000;      // Resource Timing 缓冲区扩容目标（浏览器默认仅 250，满后新条目被丢弃）
 
   /* =======================================================================
    * 2. 基础工具
@@ -223,7 +224,9 @@
     resourceSeen: null,     // Set：已统计过的资源键（name + startTime）
     upBytes: 0,             // 本周期累计的上行请求体字节
     downBytes: 0,           // 最近一次采样周期内的下行字节
-    netHooked: false        // 是否收到过 net_hook.js 的上报
+    netHooked: false,       // 是否收到过 net_hook.js 的上报
+    transferBase: 0,        // 缓冲区溢出被清空前已累计的传输字节（历史条目基数）
+    transferBaseCount: 0    // 缓冲区溢出被清空前已累计的资源条目数
   };
 
   var ui = {
@@ -431,7 +434,7 @@
       levels: { idle: 'Idle', normal: 'Normal', busy: 'Busy', stuck: 'Stuck' },
       longtaskCount: function (n, ms) { return n + ' · ' + ms + ' ms'; },
       longtaskUnsupported: 'N/A (unsupported)',
-      transferCount: function (n) { return ' · ' + n + ' items'; }
+      transferCount: function (n) { return ' · ' + n + (n === 1 ? ' item' : ' items'); }
     }
   };
 
@@ -1054,14 +1057,17 @@
     return safeCall(function () {
       if (typeof performance.getEntriesByType !== 'function') return { text: 'N/A', state: 'na' };
       var entries = performance.getEntriesByType('resource') || [];
-      var total = 0;
+      // 总量 = 溢出前已清空的历史基数 + 当前缓冲区内的条目
+      var total = isNum(runtime.transferBase) ? runtime.transferBase : 0;
+      var count = isNum(runtime.transferBaseCount) ? runtime.transferBaseCount : 0;
       for (var i = 0; i < entries.length; i++) {
         var size = entries[i] && entries[i].transferSize;
         if (isNum(size)) total += size;
       }
+      count += entries.length;
       var mb = total / MB;
       var text = mb >= 1 ? mb.toFixed(2) + ' MB' : (total / 1024).toFixed(0) + ' KB';
-      return { text: text + langDict().transferCount(entries.length), state: '' };
+      return { text: text + langDict().transferCount(count), state: '' };
     }, { text: 'N/A', state: 'na' });
   }
 
@@ -1139,6 +1145,53 @@
     }, null);
   }
 
+  /**
+   * Resource Timing 缓冲区溢出处理。
+   * 浏览器默认只保留最近 250 条资源条目，满后新条目被丢弃，
+   * 「资源传输 / 下载速度」会因此静默失效。溢出事件触发时，
+   * 把缓冲区内的条目累计进历史基数（不并入本周期下载速度）并清空缓冲区，
+   * 让缓冲区重新开始积累，两个指标因此在资源密集页面上持续可用。
+   */
+  function drainResourceBuffer() {
+    return safeCall(function () {
+      if (typeof performance.getEntriesByType !== 'function') return;
+      var entries = performance.getEntriesByType('resource') || [];
+      var seen = ensureSeenSet();
+      for (var i = 0; i < entries.length; i++) {
+        var size = entries[i] && entries[i].transferSize;
+        if (isNum(size)) runtime.transferBase += size;
+        if (seen) seen.add(resourceKey(entries[i]));
+      }
+      runtime.transferBaseCount += entries.length;
+      if (typeof performance.clearResourceTimings === 'function') {
+        performance.clearResourceTimings();
+      }
+    });
+  }
+
+  /**
+   * 初始化 Resource Timing 监控：尽量扩容缓冲区降低溢出频率，
+   * 并监听溢出事件做兜底清空（事件在部分实现上派发到 window、
+   * 部分到 performance 对象，两处都监听）。
+   */
+  function initResourceTiming() {
+    safeCall(function () {
+      if (typeof performance.setResourceTimingBufferSize === 'function') {
+        performance.setResourceTimingBufferSize(RESOURCE_BUFFER_SIZE);
+      }
+    });
+    var handler = function () { drainResourceBuffer(); };
+    try {
+      window.addEventListener('resourcetimingbufferfull', handler, false);
+    } catch (e) { /* ignore */ }
+    try {
+      if (typeof performance !== 'undefined' && performance &&
+          typeof performance.addEventListener === 'function') {
+        performance.addEventListener('resourcetimingbufferfull', handler, false);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
   function resetNetCounters() {
     runtime.upBytes = 0;
     runtime.downBytes = 0;
@@ -1210,6 +1263,9 @@
 
   function collectAndRender() {
     if (!runtime.mounted || !runtime.enabled) return;
+
+    // 每个采样周期确认宿主节点仍在文档上：页面替换 body 或移除节点后自动补挂
+    ensureAttached();
 
     var t = now();
     var elapsedMs = t - runtime.sampleStart;
@@ -1387,6 +1443,9 @@
     try {
       window.addEventListener('message', onNetMessage, false);
     } catch (e) { /* ignore */ }
+
+    // Resource Timing 缓冲区监控与显隐状态无关，先于存储读取初始化
+    initResourceTiming();
 
     Promise.all([
       storageGet(KEY_ENABLED),

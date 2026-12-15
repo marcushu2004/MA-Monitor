@@ -37,7 +37,7 @@
 | **长任务(30s)** | 最近 30 秒内 ≥50ms 的阻塞任务次数与累计阻塞时长 | `PerformanceObserver` 监听 `longtask` 条目，按 30 秒滑动窗口累计 `duration - 50ms` 的阻塞时长 | 累计阻塞 >150ms 黄，>600ms 红；不支持时显示 `N/A（不支持）` |
 | **事件循环延迟** | 主线程调度延迟，越大说明回调排队越严重 | 每个采样周期用 `setTimeout(fn, 0)` 记录从设定到实际执行的耗时差 | >50ms 黄，>200ms 红 |
 | **DOM 节点** | 页面 DOM 元素总数 | `document.getElementsByTagName('*').length` | >3000 黄，>6000 红 |
-| **资源传输** | 页面已加载资源的总传输字节数与条目数 | 累加 `performance.getEntriesByType('resource')` 中各项的 `transferSize`，显示为 `大小 · N 项` | 仅展示数值，不设阈值 |
+| **资源传输** | 页面已加载资源的总传输字节数与条目数 | 累加 `performance.getEntriesByType('resource')` 中各项的 `transferSize`，显示为 `大小 · N 项`；Resource Timing 缓冲区溢出时被清空的条目会累计进历史基数，总量不会重置 | 仅展示数值，不设阈值 |
 | **下载速度 ↓** | 当前页面的实时下行速率 | 每秒遍历 `performance.getEntriesByType('resource')`，用 `name + startTime` 去重只统计**本采样周期新增**的条目，取 `transferSize`（为 0 时回退 `encodedBodySize`，再为 0 时回退 `decodedBodySize`）累加后除以采样间隔 | 自动切换 `B/s` / `KB/s` / `MB/s`（两位小数）；Resource Timing 不可用时显示 `N/A` |
 | **上传速度 ↑** | 页面 JS 发起的请求的实时上行速率 | 由 `net_hook.js` 在页面主世界 hook `fetch` 与 `XMLHttpRequest.send`，估算请求体字节数并用 `postMessage` 上报，`content.js` 累加后除以采样间隔 | 自动切换 `B/s` / `KB/s` / `MB/s`（两位小数）；无请求或无上报时为 `0.00 B/s` |
 
@@ -156,6 +156,7 @@
 - 面板显示的是**当前页面视角**的数据，不是浏览器整体负载；其他标签页或浏览器自身进程的开销不会被计入。
 - 长任务依赖 `PerformanceObserver` 的 `longtask` 支持，Firefox 下该指标不可用。
 - `transferSize` 对跨域资源需要对方返回 `Timing-Allow-Origin` 才可读，否则按 0 计入，因此"资源传输"在跨域资源多的站点上会偏小。
+- 浏览器默认只保留最近 250 条 Resource Timing 条目，缓冲区满后新条目会被静默丢弃，"资源传输"和"下载速度"本会在资源密集的页面上永久失效。MA-Monitor 会把缓冲区扩容到 `RESOURCE_BUFFER_SIZE` 条，并在仍然溢出时处理 `resourcetimingbufferfull` 事件：把缓冲区内的字节与条目数累计进历史基数后清空缓冲区，两个指标因此持续可用；被清空的条目不会被重复计入下载速度。
 - 悬浮窗自身也会消耗极少量资源（每秒一次采样 + rAF 计帧），在极低配设备上可视为测量噪声。
 - 采样是**周期性快照**，短于 1 秒的瞬时尖峰可能被平均掉。
 - **下载速度**只覆盖 Resource Timing 能观测到的资源请求。跨域资源若未返回 `Timing-Allow-Origin`，`transferSize` 恒为 0，只能退到 `encodedBodySize` / `decodedBodySize`，此时看到的是**压缩/解码后体积的近似值**，与真实线上字节数存在偏差；缓存命中的资源 `transferSize` 也可能是 0。
@@ -210,10 +211,11 @@ MA-Monitor/
 | 开关消息名 | `background.js` 与 `content.js` 中的 `MSG_TOGGLE`（默认 `MA_MONITOR_TOGGLE`），两处必须一致 |
 | 网速上报消息名 | `net_hook.js` 与 `content.js` 的 `NET_MSG_SOURCE`（默认 `MA_MONITOR_NET`），两处必须一致 |
 | 下载速度去重表上限 | 常量区 `MAX_TRACKED_RESOURCES`（默认 50000，超过后重建基线，避免长页面内存膨胀） |
+| Resource Timing 缓冲区目标大小 | 常量区 `RESOURCE_BUFFER_SIZE`（默认 3000；`resourcetimingbufferfull` 溢出时把缓冲区累计进历史基数并清空，指标不会失效） |
 | 网速单位换算阈值 | `formatSpeed()` 内的 `1024` 与 `MB`（默认按 1024 进制，≥1024 进 `KB/s`，≥1024×1024 进 `MB/s`） |
 | 自定义上传统计口径 | `net_hook.js` 中的 `sizeOfBody()` 与 `report()`（想统计更多请求体类型时改这里） |
 
-代码组织（`content.js` 内按注释分节）：常量 → 基础工具 → 存储层（`chrome.storage.local` 优先，失败/超时 800ms 回退 `localStorage`，写入双写）→ 样式 → 模板 → 悬浮窗挂载与交互（拖拽 / 折叠 / 隐藏 / `MA_MONITOR_TOGGLE` 开关）→ 文案层（中英双语）→ 采集器（rAF 计帧、`PerformanceObserver` 长任务、事件循环延迟）→ 实时网速（Resource Timing 去重增量 + `net_hook.js` 上报累加）→ 采样与渲染 → 启动流程。
+代码组织（`content.js` 内按注释分节）：常量 → 基础工具 → 存储层（`chrome.storage.local` 优先，失败/超时 800ms 回退 `localStorage`，写入双写）→ 样式 → 模板 → 悬浮窗挂载与交互（拖拽 / 折叠 / 隐藏 / `MA_MONITOR_TOGGLE` 开关）→ 文案层（中英双语）→ 采集器（rAF 计帧、`PerformanceObserver` 长任务、事件循环延迟）→ 实时网速（Resource Timing 去重增量 + 缓冲区溢出 drain + `net_hook.js` 上报累加）→ 采样与渲染 → 启动流程。
 
 `background.js` 只做两件事：接收图标点击（`action.onClicked`）与快捷键（`commands.onCommand`），向当前标签页转发 `MA_MONITOR_TOGGLE`，失败静默。`net_hook.js` 在页面主世界 hook `fetch` 与 `XMLHttpRequest.prototype.send`，通过 `window.postMessage({ source: "MA_MONITOR_NET", up })` 把每次请求的请求体字节上报给 `content.js`，不改变页面原有网络行为。
 
